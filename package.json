@@ -1,11 +1,12 @@
 {
   "name": "com.shashank.osm-workflow",
   "displayName": "OSM Workflow",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "unity": "6000.5",
   "description": "Node-based authoring of packed OSM (Occlusion, Smoothness, Metallic) textures and a URP Lit-style shader. Editor-only. Requires Unity 6.5 and URP 17.5+.",
   "documentationUrl": "https://github.com/shashankacharya06/OSM-Workflow#readme",
   "keywords": [ "urp", "pbr", "texture packing", "orm", "osm", "shader" ],
+  "license": "MIT",
   "author": {
     "name": "Shashank",
     "url": "https://github.com/shashankacharya06"
