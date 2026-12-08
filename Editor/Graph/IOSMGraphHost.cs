@@ -13,5 +13,6 @@ namespace OSMWorkflow
         void ModelChanged(bool recompile);
         void Notify(string message);
         void AddNodeAt(string typeId, Vector2 graphPosition);
+        void InsertPresetAt(string presetId, Vector2 graphPosition);
     }
 }

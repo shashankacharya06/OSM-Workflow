@@ -131,6 +131,52 @@ namespace OSMWorkflow
             return res;
         }
 
+        /// <summary>
+        /// Compiles two sub-graphs (a tangent-space normal and a height scalar) into ONE evaluation shader that writes the packed RGBA
+        /// Normal + Height texture: RGB encoding = (n*0.5+0.5, h); RG encoding = (n.xy*0.5+0.5, 1, h).
+        /// Signed normals are mapped to the 0-1 storage range here and decoded by the node shaders (OSM_RawNormal / OSM_RGNormal).
+        /// </summary>
+        public static OSMCompileResult CompileBakeNormalHeight(OSMGraphAsset g, string normalNodeId, string normalPort,
+            string heightNodeId, string heightPort, OSMNormalEncoding encoding)
+        {
+            var res = new OSMCompileResult();
+            res.Diagnostics.AddRange(OSMGraphValidator.Validate(g));
+            if (g.FindNode(normalNodeId) == null) { res.Diagnostics.Add(new OSMDiagnostic { Severity = OSMSeverity.Error, Message = "Normal source node not found." }); return res; }
+            if (g.FindNode(heightNodeId) == null) { res.Diagnostics.Add(new OSMDiagnostic { Severity = OSMSeverity.Error, Message = "Height source node not found." }); return res; }
+            if (res.HasErrors) return res;
+
+            // Dependencies of both roots, each node once, dependencies first.
+            var order = new List<OSMNodeData>();
+            var seen = new HashSet<string>();
+            foreach (var n in TopoOrder(g, normalNodeId, null)) if (seen.Add(n.id)) order.Add(n);
+            foreach (var n in TopoOrder(g, heightNodeId, null)) if (seen.Add(n.id)) order.Add(n);
+
+            var ctx = new OSMEmitContext(g, null);
+            EmitAll(ctx, order);
+            res.Diagnostics.AddRange(ctx.Diagnostics);
+            res.Bindings.AddRange(ctx.Bindings);
+            res.Textures.AddRange(ctx.Textures);
+
+            string nExpr, hExpr; OSMPortType nType, hType;
+            if (!ctx.TryGetOutput(normalNodeId, normalPort, out nExpr, out nType))
+            { res.Diagnostics.Add(new OSMDiagnostic { Severity = OSMSeverity.Error, NodeId = normalNodeId, Message = "The selected normal source has no output '" + normalPort + "'." }); return res; }
+            if (!ctx.TryGetOutput(heightNodeId, heightPort, out hExpr, out hType))
+            { res.Diagnostics.Add(new OSMDiagnostic { Severity = OSMSeverity.Error, NodeId = heightNodeId, Message = "The selected height source has no output '" + heightPort + "'." }); return res; }
+            if (res.HasErrors) return res;
+
+            string n3 = OSMPortTypes.Coerce(nExpr, nType, OSMPortType.Vector3);
+            string h1 = OSMPortTypes.Coerce(hExpr, hType, OSMPortType.Float);
+            // Safe normalisation: a zero vector must never produce NaN in the texture.
+            string nv = ctx.NewVar(OSMPortType.Vector3, "(" + n3 + ") * rsqrt(max(dot(" + n3 + ", " + n3 + "), 1e-8))", "nrm");
+            string final = encoding == OSMNormalEncoding.RGReconstructZ
+                ? "float4(" + nv + ".xy * 0.5 + 0.5, 1.0, saturate(" + h1 + "))"
+                : "float4(" + nv + " * 0.5 + 0.5, saturate(" + h1 + "))";
+
+            res.ShaderSource = OSMShaderGenerator.GenerateBake(ctx, "Hidden/OSM Workflow/BakeNH_" + g.ShortGuid, final);
+            res.Hash = Hash128.Compute(res.ShaderSource).ToString();
+            return res;
+        }
+
         // ====================================================================== helpers
 
         /// <summary>
@@ -151,10 +197,19 @@ namespace OSMWorkflow
             string h; OSMPortType t;
             if (ctx.TryGetOutput(src.id, conn.fromPort, out h, out t))
             {
-                string scale = ctx.PropFloat(output, "parallax", output.GetFloat("parallax", 0.02f));
+                string scale = ctx.PropFloat(output, "parallax", output.GetFloat("parallax", 0f));
                 string hv = OSMPortTypes.Coerce(h, t, OSMPortType.Float);
                 ctx.Comment("Parallax: shift the UV by the height before sampling the other maps");
-                ctx.Raw("uv += OSM_ParallaxOffset(" + hv + ", " + scale + ", osm_viewDirTS);");
+                float fade = output.GetFloat("parallaxFade", 1f);
+                if (fade > 0.0001f)
+                {
+                    // Grazing-angle fade: on by default (set Parallax Edge Fade to 0 for the classic offset).
+                    ctx.RequireHelper(OSMHelpers.ParallaxFade);
+                    string f = ctx.PropFloat(output, "parallaxFade", fade);
+                    ctx.Raw("uv += OSM_ParallaxOffsetFade(" + hv + ", " + scale + ", osm_viewDirTS, " + f + ");");
+                }
+                else
+                    ctx.Raw("uv += OSM_ParallaxOffset(" + hv + ", " + scale + ", osm_viewDirTS);");
                 ctx.Surface.UsesParallax = true;
             }
             var rest = new List<OSMNodeData>();

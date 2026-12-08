@@ -1,177 +1,162 @@
-# User Manual
+# OSM Workflow: User Manual
 
-## 1. What this tool does
+## 1. What the tool does
 
-A material in Unity uses several textures. Three of them are grayscale maps:
+OSM Workflow lets you build material setups as a node graph and produces:
 
-| Map | What it controls |
+* a **URP Lit-style shader and material** generated from the graph, and
+* optionally a **packed OSM texture** baked from the graph.
+
+**OSM convention (fixed):**
+
+| Channel | Content |
 |---|---|
-| **AO** (Ambient Occlusion) | Darkens cracks and corners |
-| **Smoothness** | How shiny the surface is |
-| **Metallic** | Whether the surface behaves like metal |
+| R | Ambient Occlusion (1 = no occlusion) |
+| G | Smoothness (not roughness) |
+| B | Metallic |
 
-Unity's URP Lit shader stores these in two texture files. This tool stores them in **one** texture, called an **OSM texture**:
+Two optional extras exist: importing Substance Painter Metallic/Smoothness + AO textures into OSM, and a packed **Normal + Height** RGBA texture (not an OSM texture).
 
-- **R** (red) = Occlusion
-- **G** (green) = Smoothness
-- **B** (blue) = Metallic
+## 2. The graph editor
 
-It also creates the shader and material that read this texture. You don't write any code.
+Open a graph by double-clicking an OSM graph asset, or via **Window > OSM Workflow > Graph Editor**.
 
-## 2. Do you need it?
+* **Toolbar:** graph field (drop another graph here), **Save** (Ctrl+S), **Generate Material** / **Update Material** (see section 6), **Bake OSM…**, **Bake Normal + Height…**, **Compare…**.
+* **Node Library (left):** search field and all nodes by category (Input, Processing, Packing, Utility, Output) plus **Presets**. Click an entry to add it at the centre of the view.
+* **Graph (centre):** drag nodes, connect ports by dragging from output to input. Press **Space** or right-click for the node search. **Delete** removes selected elements; undo/redo is supported.
+* **Right panel:**
+  * **Preview:** live preview with an **Auto compile** checkbox. With Auto compile off, press **Compile** to refresh. The status shows *Compiled*, warnings, or *Changes not compiled*. The first compile of a new shader can take a few seconds.
+  * **View** dropdown: Lit, AO, Smoothness, Metallic, Normal, Base Color (shows one channel as the shader reads it). **Mesh**: Sphere, Quad, Cube. **Lighting and camera**: exposure, light yaw/pitch, reset camera. Drag in the preview to orbit, scroll to zoom.
+  * **Inspector:** parameters of the selected node.
+  * **Diagnostics:** errors, warnings and info for the graph. **Show** jumps to the node; **Fix** (where offered) applies a one-click fix.
 
-It can help if you have many different 2K PBR models, or you target mobile, VR or other devices with limited memory. In one test it saved about **5.4 MB of graphics memory per material**.
+Errors block generating and baking. Warnings do not.
 
-It is probably not worth it if you only have a few models, you target powerful PCs, or you need URP Lit features that this tool doesn't have (see Limits at the end).
-
-## 3. Before you start
-
-Install the tool (see the Installation Guide) and run **Tools > OSM Workflow > Run Self-Test**. Every line should say PASS.
-
-## 4. Make your first material
-
-### Step 1: Create a graph
-Right-click in the Project window: **Create > OSM Workflow > Shader Graph (Separate Maps template)**. Double-click the new file.
-
-A graph is a diagram of boxes (nodes) joined by lines. Data flows from left to right. The final box on the right, **OSM Lit**, is your material.
-
-### Step 2: Add your textures
-Click each texture node and assign your image:
-
-- **Base Color Texture**: the colored image
-- **Normal Map**: the bump detail image
-- **AO Map**, **Roughness Map**, **Metallic Map**: the three grayscale maps
-
-If your map is already *smoothness* (not roughness), click **Roughness to Smoothness** and turn **Invert** off.
-
-### Step 3: Generate the material
-Click **Generate Material** in the top bar and choose where to save. Unity creates a shader and a material. Drag the material onto your model.
-
-Now the material works, but it still uses three separate maps. The memory saving comes from the next step.
-
-### Step 4: Bake the packed texture
-1. Click **Bake OSM…**
-2. Choose a size (for example 2048) and keep mipmaps on.
-3. Click **Bake**. One new image appears in your project.
-4. Create a new graph: **Create > OSM Workflow > Shader Graph (Packed OSM template)**.
-5. Put the baked image in the **OSM Texture Input** node, connect your other textures, and click **Generate Material**.
-6. Make sure nothing else uses the three old grayscale maps, so they stay out of your build.
-
-If you already have a packed texture (R = AO, G = Smoothness, B = Metallic), skip Steps 1 to 4 and use the Packed OSM template directly.
-
-## 5. The top bar of the graph window
-
-| Button | What it does |
+### Templates
+| Template | Contents |
 |---|---|
-| **Save** | Saves the graph (Ctrl+S) |
-| **Generate Material** | Creates the shader and material. Next time it updates the same one. |
-| Small arrow beside it | Update linked material, Select linked material, Save as new material… |
-| **Bake OSM…** | Saves the packed texture |
-| **Compare…** | Checks the packed result against your original maps |
+| Empty | Only the OSM Lit node. |
+| Separate Maps | Base Color, Normal Map + Convention Converter, AO, Roughness + Roughness to Smoothness, Metallic, OSM Combiner, wired to OSM Lit. |
+| Packed OSM | Base Color, Normal Map + Convention Converter, OSM Texture Input, wired to OSM Lit. |
 
-## 6. The Compare window
+### Presets
+Presets insert ready-wired node groups. They only add nodes, only fill OSM Lit inputs that are still free, and never overwrite connections. One undo removes them.
 
-Compare checks that packing did not change how your material looks. It shows:
-
-- **Original**: uses your three separate maps
-- **Packed**: uses the one packed texture
-- **Difference**: turn it on with the **Difference** button
-
-The two pictures should look the same. The Difference picture works like a warning light:
-
-| Color | Meaning |
+| Preset | Inserts |
 |---|---|
-| **Black** | Identical. Good. |
-| **Yellow** | Small difference |
-| **Red** | Big difference. Something is wrong. |
+| Substance Painter: Metallic/Smoothness + AO | A *Metallic Smoothness + AO* node, connected to OSM Lit > OSM if free. |
+| Packed Normal + Height texture | A *Normal + Height Map* node, connected to OSM Lit > Normal and Height if free. |
+| Normal + Height Combiner (bake setup) | Normal Map + Height Map + *Normal + Height Combiner*, wired together. Assign textures, then bake. |
 
-A few yellow dots on edges is normal. Large red areas are a problem.
+## 3. Node reference
 
-Other controls:
-- **Refresh** rebuilds both pictures after you change the graph.
-- The dropdown (Lit, AO, Smoothness, Metallic, Normal, Base Color) shows one map at a time, so you can find which one causes a difference.
-- **Tolerance** sets how much difference counts as "different".
-- **Compute stats** shows numbers: *Max difference*, *mean* and *pixels above tolerance*. They should be close to 0. The background counts in these numbers, so they look slightly better than they would for the object alone.
-- Drag to rotate the preview, scroll to zoom.
+Texture parameters with Tiling/Offset expose them as material properties.
 
-Compare needs a graph that has an **OSM Combiner** (the Separate Maps template). It does not measure memory, does not compare against URP Lit, and does not simulate texture compression.
+### Output
+**OSM Lit** (one per graph, cannot be deleted). Inputs: Base Color, Normal (tangent), OSM, Emission, Height (parallax), Alpha (for clipping).
+Parameters: Two Sided; Alpha Clipping (+ Alpha Threshold); fallback values used when an input is not connected (Base Color, AO 1, Smoothness 0.5, Metallic 0, Emission black);
+**Height Scale** (0 to 0.1, default **0** = parallax off); **Parallax Edge Fade** (default 1, 0 = classic offset).
 
-## 7. Node reference
-
-**Output**
-- **OSM Lit**: the material. Inputs: Base Color, Normal, OSM, Emission, Height (parallax) and Alpha (for clipping). Options: Two Sided, Alpha Clip, Cutoff.
-
-**Inputs**
-- **Base Color Texture**: color and alpha, with tint, tiling and offset
-- **Normal Map**: strength, tiling, offset, and *Encoding* (Auto, Unity Normal Map, Raw RGB). Leave it on Auto if the texture is imported as a Normal Map.
-- **AO Map**, **Roughness Map**, **Metallic Map**: grayscale maps
-- **Height Map**: for parallax
-- **Emission Map**: glowing areas
-- **OSM Texture Input**: a texture that is already packed (R = AO, G = Smoothness, B = Metallic)
-
-**Processing**
-- **Roughness to Smoothness**: turns roughness into smoothness (1 minus roughness). The **Invert** switch turns this off if your map is already smoothness.
-- **Normal Convention Converter**: flips the X (red) or Y (green) of a normal map. Flipping Y fixes normal maps made for a different program.
-
-**Packing**
-- **OSM Combiner**: combines AO, Smoothness and Metallic into one OSM value. Missing inputs use defaults (AO 1, Smoothness 0.5, Metallic 0).
-
-**Utility**
-- **Split Channels**, **Combine Channels**, **One Minus**, **Multiply**, **Add**, **Lerp**, **Constant**
-
-Each node has a help text, and nodes show warnings about common mistakes.
-
-## 8. Bake window settings
-
-| Setting | Meaning |
-|---|---|
-| **File name / Folder** | Where the image is saved (inside `Assets`) |
-| **Size policy** | Fixed size, match the largest input, or match the first input |
-| **Bit depth** | 8-bit is normal. 16-bit is experimental. |
-| **Generate mipmaps** | Keep on for 3D objects |
-| **Compression** | Uncompressed, Compressed (High Quality) or Compressed |
-| **Filter / Wrap mode** | Texture sampling options |
-| **Add 'OSM Texture Input' node afterwards** | Adds the baked image to your graph |
-
-The window shows the output size and any warnings before you bake. If the file already exists, it asks before overwriting.
-
-## 9. Checking the memory saving
-
-1. Give both versions the **same** resolution, compression and mipmap settings. Otherwise you are measuring compression, not packing.
-2. Make a **development build** and open the Profiler.
-3. Install the **Memory Profiler** package and take a snapshot of each version.
-4. Open **Unity Objects > Material**, select each material, and compare the graphics memory it uses on its own.
-
-In one test with a 2K model, the OSM material used about 5.4 MB less graphics memory.
-
-## 10. Problems and fixes
-
-| What you see | Likely cause | Fix |
+### Input
+| Node | Purpose | Main parameters (defaults) |
 |---|---|---|
-| Material is **pink** | The shader did not build | Click **Generate Material** again. Check Unity and URP versions. |
-| Bumps look **inside out** | Normal map made for a different program | In **Normal Convention Converter**, tick **Flip Y** |
-| Too **shiny** or too **dull** | Roughness inverted twice, or not at all | Check the **Invert** switch in **Roughness to Smoothness** |
-| Too **dark or washed out** | A grayscale map imported as a color image | Select the texture and untick **sRGB (Color Texture)** |
-| Compare shows a lot of **red** | One of the problems above | Use the Compare dropdown (AO, Smoothness, Metallic) to find the map |
-| Works in the Editor, not in a build | Shader variants or build settings | Check the player log for shader errors, and your URP and Graphics settings |
-| Bake fails | No **OSM Combiner** in the graph, or a node has errors | Fix the errors shown in the graph |
+| Base Color Texture | Colour (sRGB) and Alpha | Texture, Tint, Tiling, Offset |
+| Normal Map | Tangent-space normal | Strength (1), Encoding: Auto (import settings) / Unity Normal Map / Raw RGB |
+| AO Map | Float from one channel | Channel (R), Value without texture (1) |
+| Roughness Map | Float from one channel | Channel (R), Value without texture (0.5) |
+| Height Map | Float from one channel | Channel (R), Value without texture (0.5) |
+| Metallic Map | Float from one channel | Channel (R), Value without texture (0) |
+| Emission Map | HDR emission | Texture, Color (HDR), Intensity (1) |
+| OSM Texture Input | Pre-packed OSM texture; outputs OSM, AO, Smoothness, Metallic | Texture. Recognised by metadata, never by file name |
+| Normal + Height Map | One packed RGBA texture; outputs Normal and Height | see section 5 |
 
-## 11. Limits
+### Processing
+* **Roughness to Smoothness:** inverts roughness (Invert on by default). Fallback roughness 0.5.
+* **Normal Convention Converter:** Flip X (Red), Flip Y (Green); tick Flip Y for DirectX to OpenGL.
 
-- Needs Unity 6.5+ and URP 17.5+.
-- Uses Unity's experimental GraphView API, which may change.
-- Makes an opaque standard PBR shader only. Alpha clipping works, alpha blending does not. No detail maps, clear coat or decals.
-- Tested on one model and one Windows build. Not tested on mobile or console.
-- No mesh combining or atlas support.
-- The 16-bit bake option is experimental.
+### Packing
+* **OSM Combiner:** inputs AO, Smoothness, Metallic (unconnected defaults 1 / 0.5 / 0). Output: OSM.
+* **Metallic Smoothness + AO:** see section 4.
+* **Normal + Height Combiner:** see section 5.
 
-## 12. Glossary
+### Utility
+Split Channels, Combine Channels, One Minus, Multiply, Add, Lerp, Constant (Float, Vector3, Color). Math nodes have a Type (Float / Vector3 / Vector4) and defaults for unconnected inputs.
 
-- **Texture**: an image used on a 3D model.
-- **PBR**: realistic materials made with maps like AO, smoothness and metallic.
-- **Channel**: the red, green or blue part of an image.
-- **Packing**: storing several maps in the channels of one image.
-- **Baking**: saving the graph's result as an image file.
-- **Mipmaps**: smaller copies of a texture used when the object is far away.
-- **sRGB**: a color setting. On for color images, off for data maps (AO, smoothness, metallic, normal).
-- **URP**: Unity's Universal Render Pipeline.
+## 4. Metallic Smoothness + AO (Substance Painter)
+
+Use this when Substance Painter's Unity export gives you one texture with Metallic in R and Smoothness in A, plus a separate AO map.
+
+| Source | Default channel | OSM destination |
+|---|---|---|
+| AO texture | R | R = AO |
+| Metallic/Smoothness texture | A | G = Smoothness (**never inverted**) |
+| Metallic/Smoothness texture | R | B = Metallic |
+
+* Channel selectors (Metallic, Smoothness, AO) cover custom export presets.
+* **AO Strength** (0 to 1) blends from no occlusion to the full map. **Metallic Multiplier** and **Smoothness Multiplier** are sliders from 0 to 2; the result is clamped to 0-1.
+* Fallback values (Metallic 0, Smoothness 0.5, AO 1) are used when a texture is missing.
+* Tiling/Offset are shared; tick **Separate AO Tiling/Offset** for a separate UV transform on AO.
+* The output is a normal OSM port: connect it to OSM Lit, and bake it with **Bake OSM…**.
+* For roughness exports use Roughness Map > Roughness to Smoothness > OSM Combiner instead.
+* Import both textures with sRGB **off** and as the Default type (not Normal Map). If you use alpha for Smoothness, the texture must actually have alpha (Alpha Source not None, Alpha Is Transparency off). Diagnostics warns about these cases and offers fixes.
+
+## 5. Normal + Height (optional)
+
+Packs a tangent-space normal and a height map into one RGBA texture: **RGB (or RG) = normal, A = height**. It is **not** an OSM texture and cannot be connected to OSM inputs. Separate Normal Map and Height Map nodes remain the quality and flexibility option: both maps in a packed texture share resolution, compression, mipmaps, filtering and UVs.
+
+**Normal encodings**
+* **RGB (XYZ):** default.
+* **RG + reconstructed Z:** blue is written as 1 and ignored; Z is rebuilt in the shader.
+* On the *Normal + Height Map* node, **Auto** reads the metadata of a texture baked by this tool, otherwise RGB.
+
+**Normal + Height Map node (Input).** Parameters: Packed Texture, Normal Encoding, Normal Strength (1), Flip X, Flip Y, Height Channel (A), Height Range Min/Max (0/1), Height Intensity (1), Invert Height, **Re-sample Normal at Parallax UV** (on), Tiling, Offset. Import the texture as Default type with sRGB off.
+
+**Parallax.** Height is read at the original UV, the UV is shifted, then other maps are read at the shifted UV. With *Re-sample* on (default) the normal is sampled again at the shifted UV (two samples, exact alignment); off uses one sample and the normal may look misaligned. Without parallax there is always one sample. Raise OSM Lit > Height Scale to enable parallax.
+
+**Baking:**
+1. Add a *Normal + Height Combiner* (or use the preset). Connect a Normal Map (or Convention Converter) to Normal and a Height Map to Height. Choose the encoding on the combiner.
+2. Click **Bake Normal + Height…**.
+3. Choose the combiner node, file name, folder (inside `Assets`), resolution, bit depth, mipmaps, compression, filter, wrap.
+4. Click **Bake Normal + Height**. The button is disabled until the graph compiles and both combiner inputs are connected.
+5. If *Add 'Normal + Height Map' node afterwards* is on, a node with the baked texture is added; connect Normal and Height to OSM Lit.
+
+Default resolution policy is **Match largest input** (never downscales). If sources differ in size, tick **I accept resampling with the selected policy** to proceed. The importer is set to Default type, sRGB off, Alpha Source = Input Texture Alpha, Alpha Is Transparency off, preserve coverage off. After import the tool reads the texture back and compares it with the baked data, then reports *Verified* or a warning. Tolerance: uncompressed ≤ 2 (8-bit steps) per channel; compressed mean ≤ 4 (RGB) / 3 (alpha). Metadata is stored separately from OSM metadata.
+
+## 6. Generating the shader and material
+
+* **Generate Material:** compiles the graph, asks where to save the `.mat`, and writes a `.shader` next to it (shader name `OSM Workflow/<material name>`).
+* After the first time the button reads **Update Material** and updates the same shader and material **in place**, so scene and prefab references keep working. The toolbar dropdown next to it offers **Update linked material**, **Select linked material** and **Save as new material…**.
+* If the new shader fails to compile, the previous working shader is restored and the error is shown.
+* Generated assets work without the tool installed.
+
+**Material inspector.** Properties are grouped under a header with the node's name (e.g. *Base Color Texture*, *Normal + Height Map*) with plain labels (*Strength*, *Flip X (1 = normal, -1 = flipped)*, *Tiling XY / Offset ZW*). When a graph has several nodes of the same type they are numbered (*Base Color Texture 1*, *2*). Internal property names are unchanged, so existing material values are kept. Click **Update Material** once to refresh the labels of an older material.
+
+## 7. Baking an OSM texture
+
+1. Build an OSM source: an *OSM Combiner* or a *Metallic Smoothness + AO* node.
+2. Click **Bake OSM…**.
+3. Choose the **OSM source** (if the graph has several), file name (default `<graph>_OSM`), folder (default `Assets/OSMTextures`).
+4. Resolution: *Fixed* (128 to 8192), *Match largest input* or *Match first input*.
+5. Quality: Bit depth (8-bit default; 16-bit is experimental and verified after import), Generate mipmaps, Compression (Uncompressed / Compressed HQ default / Compressed), Filter mode, Wrap mode.
+6. The **Plan** section lists the output size and each input size, marking inputs that will be resampled, plus warnings.
+7. Click **Bake**. If *Add 'OSM Texture Input' node afterwards* is on, a node with the baked texture is added; connect its OSM output to OSM Lit.
+
+The baked texture is imported as Default type, sRGB off, no alpha, Repeat/Bilinear unless changed, and never downscaled silently. Metadata marks it as an OSM texture so OSM Texture Input recognises it by metadata, not by name.
+
+## 8. Comparing original and packed
+**Compare…** opens a window rendering the original (separate maps) and the packed (baked OSM) result side by side, with a difference view. Controls: Refresh, View mode, Mesh, Tolerance slider, Difference toggle, Compute stats. Small differences are expected from mipmaps, filtering and compression; the renders are not guaranteed bit-identical.
+
+## 9. Common diagnostics
+
+| Message | Meaning |
+|---|---|
+| Texture has sRGB enabled / imported as Normal Map | A data map must be linear and Default type. Use the offered **Fix**. |
+| Alpha-based channel but no alpha | The selected channel is A but the texture has no usable alpha. |
+| OSM input is not connected | OSM Lit uses its fallback AO / Smoothness / Metallic values. |
+| Alpha Clipping on but Alpha not connected | Nothing is clipped; connect for example Base Color Texture > Alpha. |
+| Bake button disabled | The graph has errors, an input is missing (combiner not fully connected, textures not assigned), or resampling has not been accepted. |
+
+## 10. Tips
+* Rename a graph asset freely; open editors re-attach to it automatically.
+* Keep textures that hold data (AO, roughness, metallic, packed maps) linear (sRGB off).
+* Run **Tools > OSM Workflow > Run Self-Test** after changing Unity or URP version, and check bake result messages on each target platform before shipping.

@@ -19,9 +19,10 @@ namespace OSMWorkflow
             var cbuf = new StringBuilder();
             var texs = new StringBuilder();
 
+            string lastGroup = null;
             foreach (var b in ctx.Bindings)
             {
-                props.Append("        ").Append(PropertyLine(b)).Append('\n');
+                props.Append("        ").Append(PropertyLine(b, ref lastGroup)).Append('\n');
                 switch (b.Kind)
                 {
                     case OSMBindingKind.Texture:
@@ -60,6 +61,7 @@ namespace OSMWorkflow
                     ? "float3 osm_viewDirWS = GetWorldSpaceNormalizeViewDir(input.positionWS);\n                float3 osm_viewDirTS = float3(dot(osm_viewDirWS, normalize(input.tangentWS.xyz)), dot(osm_viewDirWS, normalize(osm_bitangentWS)), dot(osm_viewDirWS, normalize(input.normalWS.xyz)));"
                     : "")
                 .Replace("%%DEBUGDEFINE%%", o.IncludeDebug ? "#define OSM_DEBUG 1" : "")
+                .Replace("%%HELPERS%%", Helpers(ctx))
                 .Replace("%%GRAPH%%", ctx.Code)
                 .Replace("%%BASECOLOR%%", s.BaseColor)
                 .Replace("%%NORMAL%%", s.Normal)
@@ -70,6 +72,17 @@ namespace OSMWorkflow
                 src = System.Text.RegularExpressions.Regex.Replace(src, @"//EXTRA_BEGIN.*?//EXTRA_END\n?", "", System.Text.RegularExpressions.RegexOptions.Singleline);
             src = src.Replace("//EXTRA_BEGIN\n", "").Replace("//EXTRA_END\n", "");
             return src.Replace('\'', '"');
+        }
+
+        /// <summary>HLSL helpers requested by nodes. Empty for legacy graphs, so their generated shaders do not change.</summary>
+        static string Helpers(OSMEmitContext ctx)
+        {
+            var sb = new StringBuilder();
+            if (ctx.HasHelper(OSMHelpers.RGNormal))
+                sb.Append("\n        float3 OSM_RGNormal(float4 c, float s) { float2 xy = c.xy * 2.0 - 1.0; float3 n = float3(xy, sqrt(saturate(1.0 - dot(xy, xy)))); n.xy *= s; return normalize(n); }");
+            if (ctx.HasHelper(OSMHelpers.ParallaxFade))
+                sb.Append("\n        float2 OSM_ParallaxOffsetFade(float h, float amplitude, float3 viewDirTS, float fade)\n        {\n            float3 v = normalize(viewDirTS);\n            float k = lerp(1.0, saturate(v.z * 2.5), fade);\n            h = h * amplitude - amplitude * 0.5;\n            v.z += 0.42;\n            return h * k * (v.xy / v.z);\n        }");
+            return sb.ToString();
         }
 
         static string BuildAlphaFunc(OSMSurface s)
@@ -86,9 +99,10 @@ namespace OSMWorkflow
         {
             var props = new StringBuilder();
             var decls = new StringBuilder();
+            string lastGroup = null;
             foreach (var b in ctx.Bindings)
             {
-                props.Append("        ").Append(PropertyLine(b)).Append('\n');
+                props.Append("        ").Append(PropertyLine(b, ref lastGroup)).Append('\n');
                 switch (b.Kind)
                 {
                     case OSMBindingKind.Texture: decls.Append("        sampler2D ").Append(b.Name).Append(";\n"); break;
@@ -100,12 +114,25 @@ namespace OSMWorkflow
                 .Replace("%%NAME%%", shaderName)
                 .Replace("%%PROPERTIES%%", props.ToString())
                 .Replace("%%DECLS%%", decls.ToString())
+                .Replace("%%HELPERS%%", Helpers(ctx))
                 .Replace("%%GRAPH%%", ctx.Code)
                 .Replace("%%FINAL%%", finalExpr);
             return src.Replace('\'', '"');
         }
 
         // ------------------------------------------------------------------------------------------------
+
+        /// <summary>Property line, prefixed with a [Header] when a new node's properties start so the inspector is grouped by node.</summary>
+        static string PropertyLine(OSMBinding b, ref string lastGroup)
+        {
+            string line = PropertyLine(b);
+            if (!string.IsNullOrEmpty(b.Group) && b.Group != lastGroup)
+            {
+                line = "[Header(" + b.Group + ")] " + line;
+                lastGroup = b.Group;
+            }
+            return line;
+        }
 
         static string PropertyLine(OSMBinding b)
         {
@@ -153,7 +180,7 @@ Shader '%%NAME%%'
 %%TEXTURES%%
         #define OSM_SAMPLE(t, uv) SAMPLE_TEXTURE2D(t, sampler##t, uv)
         #define OSM_UnpackNormal(c, s) UnpackNormalScale(c, s)
-        float3 OSM_RawNormal(float4 c, float s) { float3 n = c.xyz * 2.0 - 1.0; n.xy *= s; return normalize(n); }
+        float3 OSM_RawNormal(float4 c, float s) { float3 n = c.xyz * 2.0 - 1.0; n.xy *= s; return normalize(n); }%%HELPERS%%
         float2 OSM_ParallaxOffset(float h, float amplitude, float3 viewDirTS)
         {
             h = h * amplitude - amplitude * 0.5;
@@ -581,7 +608,7 @@ Shader '%%NAME%%'
                 n.z = sqrt(saturate(1.0 - dot(n.xy, n.xy)));
                 return n;
             }
-            float3 OSM_RawNormal(float4 c, float s) { float3 n = c.xyz * 2.0 - 1.0; n.xy *= s; return normalize(n); }
+            float3 OSM_RawNormal(float4 c, float s) { float3 n = c.xyz * 2.0 - 1.0; n.xy *= s; return normalize(n); }%%HELPERS%%
 
             float4 frag(v2f_img i) : SV_Target
             {

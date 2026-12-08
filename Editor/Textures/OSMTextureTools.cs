@@ -61,7 +61,7 @@ namespace OSMWorkflow
             return imp != null && imp.sRGBTexture;
         }
 
-        static void Fix(Texture tex, Action<TextureImporter> change)
+        internal static void Fix(Texture tex, Action<TextureImporter> change)
         {
             var imp = GetImporter(tex);
             if (imp == null) return;

@@ -49,7 +49,8 @@ namespace OSMWorkflow
             OSMParamDef.Slider("fbSmooth", "Smoothness (fallback)", 0f, 1f, 0.5f, "Used when OSM is not connected."),
             OSMParamDef.Slider("fbMetal", "Metallic (fallback)", 0f, 1f, 0f, "Used when OSM is not connected. 0 = dielectric."),
             OSMParamDef.Tint("fbEmission", "Emission (fallback)", Color.black, true, "Used when Emission is not connected."),
-            OSMParamDef.Slider("parallax", "Height Scale", 0f, 0.1f, 0.02f, "Strength of the parallax effect when Height is connected. Exposed as a material property.")
+            OSMParamDef.Slider("parallax", "Height Scale", 0f, 0.1f, 0f, "Strength of the parallax effect when Height is connected. Defaults to 0 (off); raise it to enable the effect. Exposed as a material property."),
+            OSMParamDef.Slider("parallaxFade", "Parallax Edge Fade", 0f, 1f, 1f, "Fades the parallax out at grazing view angles, where the UV shift is largest and smears across UV island borders. On by default; 0 = off (classic behaviour).")
         };
         static readonly OSMPortDef[] In =
         {

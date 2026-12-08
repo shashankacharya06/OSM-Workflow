@@ -12,7 +12,9 @@ namespace OSMWorkflow
         Vector3 = 1,
         Vector4 = 2,
         /// <summary>Packed data: R = AO, G = Smoothness, B = Metallic, A = reserved (1).</summary>
-        OSM = 3
+        OSM = 3,
+        /// <summary>Packed storage data of the optional Normal + Height texture: RGB/RG = encoded normal, A = height. Never OSM.</summary>
+        NormalHeight = 4
     }
 
     public static class OSMPortTypes
@@ -34,6 +36,7 @@ namespace OSMWorkflow
                 case OSMPortType.Float: return "Float";
                 case OSMPortType.Vector3: return "Vector3 / Colour";
                 case OSMPortType.Vector4: return "Vector4 / RGBA";
+                case OSMPortType.NormalHeight: return "Normal + Height (RGB/RG = normal, A = height)";
                 default: return "OSM (R=AO, G=Smoothness, B=Metallic)";
             }
         }
@@ -45,6 +48,7 @@ namespace OSMWorkflow
                 case OSMPortType.Float: return new Color(0.60f, 0.85f, 1.00f);
                 case OSMPortType.Vector3: return new Color(1.00f, 0.85f, 0.45f);
                 case OSMPortType.Vector4: return new Color(0.95f, 0.55f, 0.85f);
+                case OSMPortType.NormalHeight: return new Color(0.55f, 0.80f, 1.00f);
                 default: return new Color(0.55f, 1.00f, 0.60f);
             }
         }
@@ -158,6 +162,8 @@ namespace OSMWorkflow
         public bool Hdr;
         public string DefaultTexture = "white";
         public string NodeId;
+        /// <summary>Readable node name shown as a section header above this property in the material inspector.</summary>
+        public string Group;
 
         public void Apply(Material m)
         {

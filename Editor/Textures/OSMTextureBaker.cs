@@ -30,6 +30,7 @@ namespace OSMWorkflow
                 if (_Mode < 1.5) return float4(c.rrr, 1);
                 if (_Mode < 2.5) return float4(c.ggg, 1);
                 if (_Mode < 3.5) return float4(c.bbb, 1);
+                if (_Mode > 4.5) return c;
                 return float4(c.aaa, 1);
             }
         ENDCG }
@@ -142,6 +143,12 @@ namespace OSMWorkflow
 
         public static OSMBakePlan Plan(OSMCompileResult compile, OSMBakeSettings s)
         {
+            return Plan(compile, s.policy, s.size);
+        }
+
+        public static OSMBakePlan Plan(OSMCompileResult compile, OSMResolutionPolicy policy, int size)
+        {
+            var s = new OSMBakeSettings { policy = policy, size = size };
             var plan = new OSMBakePlan();
             foreach (var t in compile.Textures)
                 if (t.Texture != null) plan.Inputs.Add(new KeyValuePair<string, Vector2Int>(t.Title, new Vector2Int(t.Texture.width, t.Texture.height)));

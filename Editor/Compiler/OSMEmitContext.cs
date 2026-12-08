@@ -28,7 +28,7 @@ namespace OSMWorkflow
     /// </summary>
     public sealed class OSMEmitContext
     {
-        struct Out { public string Expr; public OSMPortType Type; }
+        struct Out { public string Expr; public OSMPortType Type; public bool Lazy; }
 
         public readonly OSMGraphAsset Graph;
         public readonly Texture OsmOverride;
@@ -40,6 +40,7 @@ namespace OSMWorkflow
         readonly StringBuilder _code = new StringBuilder();
         readonly Dictionary<string, Out> _outputs = new Dictionary<string, Out>();
         readonly HashSet<string> _declared = new HashSet<string>();
+        readonly HashSet<string> _helpers = new HashSet<string>();
         int _counter;
 
         public OSMEmitContext(OSMGraphAsset graph, Texture osmOverride)
@@ -63,6 +64,7 @@ namespace OSMWorkflow
         /// <summary>Takes over property declarations made by another context so both agree on one material property set.</summary>
         public void AdoptBindings(OSMEmitContext other)
         {
+            foreach (var h in other._helpers) _helpers.Add(h);
             foreach (var b in other.Bindings)
                 if (_declared.Add(b.Name)) Bindings.Add(b);
             foreach (var t in other.Textures)
@@ -85,7 +87,9 @@ namespace OSMWorkflow
             var conn = Graph.GetConnectionInto(n.id, portKey);
             if (conn == null) return null;
             Out src;
-            if (!_outputs.TryGetValue(conn.fromNode + "|" + conn.fromPort, out src)) return null;
+            string srcKey = conn.fromNode + "|" + conn.fromPort;
+            if (!_outputs.TryGetValue(srcKey, out src)) return null;
+            src = Resolve(srcKey, src);
             OSMNodeDef def;
             OSMPortDef port;
             if (!OSMNodeRegistry.TryGet(n.typeId, out def) || !def.TryGetInput(n, portKey, out port)) return src.Expr;
@@ -113,10 +117,33 @@ namespace OSMWorkflow
             _outputs[n.id + "|" + portKey] = new Out { Expr = v, Type = type };
         }
 
+        /// <summary>
+        /// Like <see cref="Output"/>, but the variable is only created when a downstream node first reads it.
+        /// Used when a value must be evaluated with the UV that is current at the consumer (after the parallax shift).
+        /// </summary>
+        public void OutputLazy(OSMNodeData n, string portKey, OSMPortType type, string expr)
+        {
+            _outputs[n.id + "|" + portKey] = new Out { Expr = expr, Type = type, Lazy = true };
+        }
+
+        Out Resolve(string key, Out o)
+        {
+            if (!o.Lazy) return o;
+            o.Expr = NewVar(o.Type, o.Expr, "o");
+            o.Lazy = false;
+            _outputs[key] = o;
+            return o;
+        }
+
+        /// <summary>Shader helper functions that are only emitted when a node asks for them, so legacy graphs generate identical shaders.</summary>
+        public void RequireHelper(string id) { _helpers.Add(id); }
+        public bool HasHelper(string id) { return _helpers.Contains(id); }
+
         public bool TryGetOutput(string nodeId, string portKey, out string expr, out OSMPortType type)
         {
             Out o;
-            if (_outputs.TryGetValue(nodeId + "|" + portKey, out o)) { expr = o.Expr; type = o.Type; return true; }
+            string key = nodeId + "|" + portKey;
+            if (_outputs.TryGetValue(key, out o)) { o = Resolve(key, o); expr = o.Expr; type = o.Type; return true; }
             expr = null; type = OSMPortType.Float;
             return false;
         }
@@ -125,17 +152,94 @@ namespace OSMWorkflow
 
         public string PropName(OSMNodeData n, string key) { return "_n" + n.ShortId + "_" + key; }
 
+        // Readable inspector labels for properties that do not map 1:1 to a node parameter.
+        static readonly Dictionary<string, string> KeyLabels = new Dictionary<string, string>
+        {
+            { "st", "Tiling XY / Offset ZW" },
+            { "aoSt", "AO Tiling XY / Offset ZW" },
+            { "packed", "Normal + Height Texture" },
+            { "signX", "Flip X (1 = normal, -1 = flipped)" },
+            { "signY", "Flip Y (1 = normal, -1 = flipped)" },
+            { "hInv", "Invert Height (0 = off, 1 = on)" },
+            { "hMin", "Height Range Min" },
+            { "hScale", "Height Range Scale (1 / range)" },
+            { "hIntensity", "Height Intensity" },
+            { "parallax", "Height Scale (parallax strength)" },
+            { "parallaxFade", "Parallax Edge Fade" },
+            { "cutoff", "Alpha Cutoff" },
+            { "fbColor", "Base Color (when nothing is connected)" },
+            { "fbEmission", "Emission Color (when nothing is connected)" },
+            { "fbAO", "Ambient Occlusion (when nothing is connected)" },
+            { "fbSmooth", "Smoothness (when nothing is connected)" },
+            { "fbMetal", "Metallic (when nothing is connected)" },
+            { "msTexture", "Metallic / Smoothness Texture" },
+            { "aoTexture", "AO Texture" },
+            { "aoStrength", "AO Strength" },
+            { "metalStrength", "Metallic Strength" },
+            { "smoothStrength", "Smoothness Strength" },
+            { "inv", "Invert (0 = off, 1 = on)" },
+            { "fallback", "Fallback Value (when nothing is connected)" },
+            { "dr", "Red (when nothing is connected)" },
+            { "dg", "Green (when nothing is connected)" },
+            { "db", "Blue (when nothing is connected)" },
+            { "da", "Alpha (when nothing is connected)" },
+            { "fbA", "Value A (when nothing is connected)" },
+            { "fbB", "Value B (when nothing is connected)" },
+            { "fbT", "Blend Amount (when nothing is connected)" }
+        };
+
+        /// <summary>Label shown in the material inspector. Never contains node ids or internal keys.</summary>
         string LabelFor(OSMNodeData n, string key)
         {
+            string label;
+            if (KeyLabels.TryGetValue(key, out label)) return label;
             var def = OSMNodeRegistry.Get(n.typeId);
-            return (def != null ? def.Title : n.typeId) + " " + n.ShortId + " " + key;
+            if (def != null)
+                foreach (var p in def.Params)
+                    if (p.Key == key && !string.IsNullOrEmpty(p.Label)) return p.Label;
+            return Prettify(key);
+        }
+
+        static string Prettify(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return key;
+            var sb = new StringBuilder();
+            for (int i = 0; i < key.Length; i++)
+            {
+                char ch = key[i];
+                if (i == 0) sb.Append(char.ToUpperInvariant(ch));
+                else
+                {
+                    if (char.IsUpper(ch)) sb.Append(' ');
+                    sb.Append(ch);
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Section header text for a node's properties (safe inside a [Header(...)] attribute).</summary>
+        string GroupFor(string nodeId)
+        {
+            var node = nodeId != null ? Graph.FindNode(nodeId) : null;
+            string name = node != null ? Graph.DisplayName(node) : "General";
+            name = name.Replace("+", "and");
+            var sb = new StringBuilder();
+            foreach (char ch in name)
+                if (ch != '(' && ch != ')' && ch != '[' && ch != ']' && ch != ',' && ch != '"' && ch != '\'') sb.Append(ch);
+            return sb.ToString();
+        }
+
+        void AddBinding(OSMBinding b)
+        {
+            b.Group = GroupFor(b.NodeId);
+            Bindings.Add(b);
         }
 
         public string PropFloat(OSMNodeData n, string key, float value)
         {
             string name = PropName(n, key);
             if (_declared.Add(name))
-                Bindings.Add(new OSMBinding { Name = name, Label = LabelFor(n, key), Kind = OSMBindingKind.Float, Float = value, NodeId = n.id });
+                AddBinding(new OSMBinding { Name = name, Label = LabelFor(n, key), Kind = OSMBindingKind.Float, Float = value, NodeId = n.id });
             return name;
         }
 
@@ -143,7 +247,7 @@ namespace OSMWorkflow
         {
             string name = PropName(n, key);
             if (_declared.Add(name))
-                Bindings.Add(new OSMBinding { Name = name, Label = LabelFor(n, key), Kind = OSMBindingKind.Vector, Vector = value, NodeId = n.id });
+                AddBinding(new OSMBinding { Name = name, Label = LabelFor(n, key), Kind = OSMBindingKind.Vector, Vector = value, NodeId = n.id });
             return name;
         }
 
@@ -152,7 +256,7 @@ namespace OSMWorkflow
         {
             string name = PropName(n, key);
             if (_declared.Add(name))
-                Bindings.Add(new OSMBinding
+                AddBinding(new OSMBinding
                 {
                     Name = name, Label = LabelFor(n, key), Kind = OSMBindingKind.Color, NodeId = n.id, Hdr = hdr,
                     Vector = new Vector4(value.r, value.g, value.b, value.a)
@@ -160,16 +264,16 @@ namespace OSMWorkflow
             return name;
         }
 
-        public string PropTexture(OSMNodeData n, string key, Texture tex, string defaultTexture)
+        public string PropTexture(OSMNodeData n, string key, Texture tex, string defaultTexture, string useTitle = null)
         {
-            return PropTextureNamed(PropName(n, key), LabelFor(n, key), tex, defaultTexture, n.id);
+            return PropTextureNamed(PropName(n, key), LabelFor(n, key), tex, defaultTexture, n.id, useTitle);
         }
 
-        public string PropTextureNamed(string name, string label, Texture tex, string defaultTexture, string nodeId)
+        public string PropTextureNamed(string name, string label, Texture tex, string defaultTexture, string nodeId, string useTitle = null)
         {
             if (_declared.Add(name))
             {
-                Bindings.Add(new OSMBinding
+                AddBinding(new OSMBinding
                 {
                     Name = name, Label = label, Kind = OSMBindingKind.Texture, Texture = tex,
                     DefaultTexture = defaultTexture, NodeId = nodeId
@@ -178,7 +282,7 @@ namespace OSMWorkflow
                 {
                     var def = nodeId != null ? Graph.FindNode(nodeId) : null;
                     var nd = def != null ? OSMNodeRegistry.Get(def.typeId) : null;
-                    Textures.Add(new OSMTextureUse { NodeId = nodeId, Title = nd != null ? nd.Title : label, Texture = tex });
+                    Textures.Add(new OSMTextureUse { NodeId = nodeId, Title = useTitle ?? (nd != null ? nd.Title : label), Texture = tex });
                 }
             }
             return name;
@@ -190,11 +294,20 @@ namespace OSMWorkflow
         /// </summary>
         public string SampleTexture(OSMNodeData n, string texKey, string defaultTexture)
         {
+            return SampleTextureAt(n, texKey, defaultTexture, "tiling", "offset", "st", null);
+        }
+
+        /// <summary>
+        /// Same as <see cref="SampleTexture"/> but with explicit tiling/offset parameter keys and an optional label,
+        /// so one node can sample several textures, each with its own UV transform.
+        /// </summary>
+        public string SampleTextureAt(OSMNodeData n, string texKey, string defaultTexture, string tilingKey, string offsetKey, string stKey, string useTitle)
+        {
             var tex = n.GetObject<Texture>(texKey);
-            string tp = PropTexture(n, texKey, tex, defaultTexture);
-            Vector4 t = n.GetVector("tiling", new Vector4(1, 1, 0, 0));
-            Vector4 o = n.GetVector("offset", Vector4.zero);
-            string st = PropVector(n, "st", new Vector4(t.x, t.y, o.x, o.y));
+            string tp = PropTexture(n, texKey, tex, defaultTexture, useTitle);
+            Vector4 t = n.GetVector(tilingKey, new Vector4(1, 1, 0, 0));
+            Vector4 o = n.GetVector(offsetKey, Vector4.zero);
+            string st = PropVector(n, stKey, new Vector4(t.x, t.y, o.x, o.y));
             return NewVar(OSMPortType.Vector4, "OSM_SAMPLE(" + tp + ", uv * " + st + ".xy + " + st + ".zw)", "s");
         }
 

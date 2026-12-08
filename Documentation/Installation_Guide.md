@@ -1,49 +1,63 @@
-# Installation Guide
+# OSM Workflow: Installation Guide
 
-**You need:** Unity 6.5 (6000.5) or newer, with the Universal Render Pipeline (URP) 17.5 or newer.
+## 1. Requirements
 
-## Option 1: Download ZIP (easiest)
-
-1. Open this repository on GitHub.
-2. Click **Code > Download ZIP**, then unzip the file.
-3. Rename the unzipped folder (it looks like `OSM-Workflow-main`) to **`OSMWorkflow`**.
-4. Move it into your Unity project's **`Assets`** folder.
-   - Inside it you should see `Editor`, `Tests`, `package.json` and `README.md` directly.
-5. Switch to Unity and wait for it to finish compiling (progress bar at the bottom right).
-
-## Option 2: Unity Package Manager
-
-1. Install **Git** from https://git-scm.com, then restart Unity and Unity Hub.
-2. In Unity, go to **Window > Package Manager**.
-3. Click **+** (top left) > **Install package from git URL…**
-4. Paste this and click **Install**:
-   ```
-   https://github.com/Shashank-pix/OSM-Workflow.git
-   ```
-5. Wait for Unity to download and compile.
-
-## Check that it works
-
-1. In Unity, go to **Tools > OSM Workflow > Run Self-Test**.
-2. Open the Console (**Window > General > Console**). Every line should say **PASS**.
-
-## If something goes wrong
-
-| Problem | What to try |
+| Item | Requirement |
 |---|---|
-| Red errors about `GraphView` or `EntityId` | Your Unity is older than 6.5. This tool does not support older versions. |
-| No **Tools > OSM Workflow** menu | Unity hit compile errors. Fix them in the Console, or try **Assets > Reimport All**. |
-| Self-test fails on shader compile | Make sure your project uses URP (Project Settings > Graphics has a URP asset) and URP is 17.5 or newer. |
-| Package Manager says `git not found` | Install Git, restart Unity and Unity Hub, or use Option 1. |
-| Errors about duplicate classes | The tool is installed twice. Remove one copy. |
+| Unity | **Unity 6.5 (6000.5) or newer**. Older versions are not supported (the tool uses EntityId APIs and current URP keywords). |
+| Render pipeline | **Universal Render Pipeline (URP) 17.5 or newer**. The generated shader is a URP Lit-style shader. |
+| Platform | Editor-only tool. Nothing from the tool itself ships in a build; only the generated shader, material and baked textures do. |
+| GPU | The self-test, the preview and the baker use the GPU in the Editor. |
 
-## Uninstall
+## 2. Install
 
-- **Option 1:** delete the `OSMWorkflow` folder from `Assets`.
-- **Option 2:** in Package Manager, select **OSM Workflow** and click **Remove**.
+### Option A: Package Manager (Git URL), recommended
+1. Open your project in Unity 6.5+.
+2. **Window > Package Manager**.
+3. Click **+ > Install package from git URL…**
+4. Paste the repository URL:
+   ```
+   https://github.com/YOUR-USER/YOUR-REPO.git
+   ```
+5. To install a specific version, append a tag: `https://github.com/YOUR-USER/YOUR-REPO.git#v1.1.0`.
+6. Wait for Unity to compile. The package appears in the Package Manager under *In Project* as **OSM Workflow**.
 
-Materials, shaders and textures you already made keep working.
+To update, install the URL again (or with a newer tag). To remove, select the package in the Package Manager and click **Remove**.
 
-## Next
+### Option B: Copy into the project
+1. Download the repository (Code > Download ZIP) and unzip it.
+2. Copy its contents into a folder inside your project's `Assets` folder, for example `Assets/OSMWorkflow`.
+3. Wait for Unity to compile.
 
-Read the [User Manual](User_Manual.md).
+Do not install the same tool both ways at once. If you used Option B earlier, delete that folder before switching to Option A, otherwise Unity reports duplicate scripts.
+
+## 3. Verify the installation
+1. Open **Tools > OSM Workflow > Run Self-Test**.
+2. A dialog reports how many checks passed. **All checks must pass.** Details are written to the Console.
+3. The self-test creates a temporary folder `Assets/__OSMSelfTest` for its bake tests and removes it afterwards.
+
+Run the self-test again whenever you change Unity or URP version.
+
+## 4. First graph
+1. In the Project window: **Assets > Create > OSM Workflow > Shader Graph (Separate Maps template)**.
+   The other entries are *Shader Graph (Packed OSM template)* and *Shader Graph (Empty)*.
+2. The asset is created and selected. Rename it now if you want to.
+3. **Double-click** the asset to open the graph editor. (The editor can also be opened from **Window > OSM Workflow > Graph Editor**.)
+4. Assign your textures, click **Generate Material**, and use the resulting material. See the *User Manual* for the full workflow.
+
+## 5. Troubleshooting
+
+| Problem | Cause / fix |
+|---|---|
+| Menu **Tools > OSM Workflow** is missing | The scripts did not compile. Check the Console for errors, and confirm you are on Unity 6.5+. |
+| Compile errors mentioning `EntityId` or missing APIs | Unity version is older than 6.5. |
+| "Duplicate" or "already defined" errors | The tool exists twice (for example `Assets/OSMWorkflow` and the package). Remove one copy. |
+| Generated shader fails to compile | Make sure the project uses URP 17.5+. The error text is shown in the dialog; the previous working shader is restored automatically if one existed. |
+| Self-test fails | Read the failing check in the Console. Failures usually point to an unsupported Unity/URP version or a missing GPU feature. |
+| Graph editor shows "Open an OSM Shader Graph…" | No graph is loaded. Double-click a graph asset, or drop one into the field at the top left of the editor. |
+| Git URL install fails | Check the URL, that the repository is public (or your Git credentials work), and that `package.json` is at the repository root. |
+
+## 6. Uninstall
+Remove the package in the Package Manager (Option A) or delete the tool folder (Option B).
+Generated shaders, materials and baked textures keep working: they do not depend on the tool.
+Graph assets (`.asset`) will no longer open without it.

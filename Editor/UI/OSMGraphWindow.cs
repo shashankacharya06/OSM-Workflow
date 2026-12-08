@@ -11,6 +11,7 @@ namespace OSMWorkflow
     public sealed class OSMGraphWindow : EditorWindow, IOSMGraphHost
     {
         [SerializeField] OSMGraphAsset _graph;
+        [SerializeField] string _graphGuid;       // survives renames/reimports; see SyncGraphReference
         [SerializeField] OSMPreviewSettings _ps = new OSMPreviewSettings();
 
         OSMGraphView _view;
@@ -78,13 +79,29 @@ namespace OSMWorkflow
         public void CreateGUI()
         {
             BuildUI();
+            var fresh = OSMGraphRef.Resolve(_graphGuid);
+            if (fresh != null) _graph = fresh;
             if (_graph != null) Load(_graph);
             else RefreshPlaceholder();
+        }
+
+        // Renaming or moving the asset (also right after "Create") can make Unity reload it as a new object.
+        // Re-attach to the current instance so the graph keeps working without closing the window.
+        void OnProjectChange() { _matCacheValid = false; SyncGraphReference(); }
+        void OnFocus() { SyncGraphReference(); }
+
+        void SyncGraphReference()
+        {
+            if (_view == null || string.IsNullOrEmpty(_graphGuid)) return;
+            var fresh = OSMGraphRef.Resolve(_graphGuid);
+            if (fresh == null) return;                                   // deleted: keep what is shown
+            if (!ReferenceEquals(fresh, _graph) || _graph == null) Load(fresh);
         }
 
         public void Load(OSMGraphAsset g)
         {
             _graph = g;
+            _graphGuid = OSMGraphRef.GuidOf(g);
             if (_view == null) return;               // CreateGUI will call us again
             _graphField.SetValueWithoutNotify(g);
             _view.Populate();
@@ -128,6 +145,7 @@ namespace OSMWorkflow
             tb.Add(matMenu);
             tb.Add(new ToolbarSpacer());
             tb.Add(new ToolbarButton(BakeOsm) { text = "Bake OSM…", tooltip = "Save a packed OSM texture from the graph" });
+            tb.Add(new ToolbarButton(BakeNormalHeight) { text = "Bake Normal + Height…", tooltip = "Optional: save one packed RGBA texture (normal + height). Not an OSM texture." });
             tb.Add(new ToolbarButton(() => { if (_graph != null) OSMComparisonWindow.Open(_graph); }) { text = "Compare…", tooltip = "Original (separate maps) versus packed texture" });
             root.Add(tb);
 
@@ -228,6 +246,25 @@ namespace OSMWorkflow
                     b.style.unityTextAlign = TextAnchor.MiddleLeft;
                     b.style.marginTop = 1; b.style.marginBottom = 1; b.style.marginLeft = 10;
                     _libList.Add(b);
+                }
+            }
+
+            // Presets: ready-wired node groups (only fill free OSM Lit inputs, never overwrite).
+            var presets = OSMPresets.All.Where(pr => filter.Length == 0 || pr.Title.ToLowerInvariant().Contains(filter) || pr.Help.ToLowerInvariant().Contains(filter)).ToList();
+            if (presets.Count > 0)
+            {
+                var ph = new Label("Presets");
+                ph.style.unityFontStyleAndWeight = FontStyle.Bold; ph.style.marginTop = 6; ph.style.marginLeft = 6;
+                ph.style.color = new Color(0.75f, 0.85f, 1f);
+                _libList.Add(ph);
+                foreach (var pr in presets)
+                {
+                    var preset = pr;
+                    var pb = new Button(() => InsertPresetAt(preset.Id, _view.ViewCenterInGraph() + new Vector2(UnityEngine.Random.Range(-30, 30), UnityEngine.Random.Range(-30, 30))))
+                    { text = preset.Title, tooltip = preset.Help };
+                    pb.style.unityTextAlign = TextAnchor.MiddleLeft;
+                    pb.style.marginTop = 1; pb.style.marginBottom = 1; pb.style.marginLeft = 10;
+                    _libList.Add(pb);
                 }
             }
         }
@@ -534,15 +571,27 @@ namespace OSMWorkflow
 
         // ===================================================================== selection / inspector
 
+        int _syncTick;
+
         void Poll()
         {
             if (_view == null) return;
+            // Safety net: re-attach if the asset was reloaded and no project-change message reached us (checked about once a second).
+            if (!string.IsNullOrEmpty(_graphGuid) && (_graph == null || ++_syncTick % 4 == 0)) SyncGraphReference();
             RefreshMaterialButton();
             if (_graph != null)
-                titleContent = new GUIContent("OSM: " + _graph.name + (EditorUtility.IsDirty(_graph) ? "*" : ""));
-            string key = string.Join(",", _view.SelectedNodes.Select(n => n.Data.id).OrderBy(s => s).ToArray());
-            if (key != _selectionKey) { _selectionKey = key; RefreshInspector(); }
+            {
+                string title = "OSM: " + _graph.name + (EditorUtility.IsDirty(_graph) ? "*" : "");
+                if (title != _lastTitle) { _lastTitle = title; titleContent = new GUIContent(title); }   // setting it every tick repaints the tab
+            }
+            // Allocation-free, order-independent selection signature; the inspector is only rebuilt when it changes.
+            int sig = 0;
+            foreach (var n in _view.SelectedNodes) unchecked { sig += n.Data.id.GetHashCode() | 1; }
+            if (sig != _selSig) { _selSig = sig; _selectionKey = sig.ToString(); RefreshInspector(); }
         }
+
+        string _lastTitle;
+        int _selSig;
 
         void RefreshInspector()
         {
@@ -648,6 +697,18 @@ namespace OSMWorkflow
             ModelChanged(true);
         }
 
+        public void InsertPresetAt(string presetId, Vector2 graphPosition)
+        {
+            if (_graph == null) { Notify("Open a graph first."); return; }
+            var preset = OSMPresets.Find(presetId);
+            if (preset == null) return;
+            BeginEdit("Insert Preset");
+            string msg = preset.Build(_graph, graphPosition);
+            _view.Populate();
+            ModelChanged(true);
+            Notify(msg ?? ("Inserted '" + preset.Title + "'."));
+        }
+
         // ===================================================================== toolbar actions
 
         void SaveGraph()
@@ -663,10 +724,17 @@ namespace OSMWorkflow
             return _graph != null && _graph.generatedMaterial != null && _graph.generatedShader != null;
         }
 
+        bool _matCacheValid, _matCacheHas;
+        Material _matCacheRef;
+
         void RefreshMaterialButton()
         {
             if (_matButton == null) return;
             bool has = HasLinkedMaterial();
+            // The tooltip needs an asset-path lookup; only rebuild it when the linked material actually changes.
+            var mat = has ? _graph.generatedMaterial : null;
+            if (_matCacheValid && has == _matCacheHas && ReferenceEquals(mat, _matCacheRef)) return;
+            _matCacheValid = true; _matCacheHas = has; _matCacheRef = mat;
             string text = has ? "Update Material" : "Generate Material";
             if (_matButton.text != text) _matButton.text = text;
             _matButton.tooltip = has
@@ -708,7 +776,28 @@ namespace OSMWorkflow
         void BakeOsm()
         {
             if (_graph == null) return;
-            OSMBakeWindow.Open(_graph, OnBaked);
+            OSMBakeWindow.Open(_graph, OnBaked, OnBakedNormalHeight, OSMBakeTarget.OSM);
+        }
+
+        void BakeNormalHeight()
+        {
+            if (_graph == null) return;
+            OSMBakeWindow.Open(_graph, OnBaked, OnBakedNormalHeight, OSMBakeTarget.NormalHeight);
+        }
+
+        void OnBakedNormalHeight(Texture2D tex)
+        {
+            if (_graph == null) return;
+            var o = _graph.OutputNode;
+            BeginEdit("Add Baked Normal + Height Node");
+            var pos = o != null ? o.position + new Vector2(-380, -520) : Vector2.zero;
+            var n = _graph.AddNode(OSMNodeIds.NormalHeightMap, pos);
+            if (n == null) return;
+            n.SetObject("packed", tex);
+            _view.AddNodeView(n);
+            _view.SelectNode(n.id, true);
+            ModelChanged(true);
+            Notify("Added a 'Normal + Height Map' node. Connect Normal to OSM Lit > Normal and Height to OSM Lit > Height.");
         }
 
         void OnBaked(Texture2D tex)

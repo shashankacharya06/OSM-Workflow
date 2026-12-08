@@ -87,6 +87,12 @@ namespace OSMWorkflow
     public enum OSMBitDepth { Bits8 = 0, Bits16 = 1 }
     public enum OSMCompressionChoice { Uncompressed = 0, CompressedHQ = 1, Compressed = 2 }
 
+    /// <summary>What a bake produces. OSM is the original target; NormalHeight is a separate, non-OSM texture.</summary>
+    public enum OSMBakeTarget { OSM = 0, NormalHeight = 1 }
+
+    /// <summary>How the tangent-space normal is stored in the packed Normal + Height texture (alpha is always height).</summary>
+    public enum OSMNormalEncoding { RGB = 0, RGReconstructZ = 1 }
+
     [Serializable]
     public sealed class OSMBakeSettings
     {
@@ -100,6 +106,25 @@ namespace OSMWorkflow
         public FilterMode filter = FilterMode.Bilinear;
         public TextureWrapMode wrap = TextureWrapMode.Repeat;
         public bool addInputNodeAfterBake = true;
+    }
+
+    /// <summary>Settings of the Normal + Height bake target. Kept apart from <see cref="OSMBakeSettings"/> so OSM defaults never change.</summary>
+    [Serializable]
+    public sealed class OSMNormalHeightBakeSettings
+    {
+        public string folder = "Assets/OSMTextures";
+        public string fileName = "";
+        /// <summary>Default never downscales: the output matches the largest input.</summary>
+        public OSMResolutionPolicy policy = OSMResolutionPolicy.MatchLargestInput;
+        public int size = 1024;
+        public OSMBitDepth bitDepth = OSMBitDepth.Bits8;
+        public OSMNormalEncoding encoding = OSMNormalEncoding.RGB;
+        public bool mipmaps = true;
+        public OSMCompressionChoice compression = OSMCompressionChoice.CompressedHQ;
+        public FilterMode filter = FilterMode.Bilinear;
+        public TextureWrapMode wrap = TextureWrapMode.Repeat;
+        public bool addInputNodeAfterBake = true;
+        public string normalNodeId, normalPort, heightNodeId, heightPort;
     }
 
     /// <summary>
@@ -119,6 +144,14 @@ namespace OSMWorkflow
         public Material generatedMaterial;
         public OSMBakeSettings bakeSettings = new OSMBakeSettings();
 
+        // Added in the Normal + Height / Metallic-Smoothness update. Older assets simply keep these defaults.
+        public OSMNormalHeightBakeSettings normalHeightSettings = new OSMNormalHeightBakeSettings();
+
+        public OSMNormalHeightBakeSettings NormalHeightSettings
+        {
+            get { if (normalHeightSettings == null) normalHeightSettings = new OSMNormalHeightBakeSettings(); return normalHeightSettings; }
+        }
+
         public OSMNodeData OutputNode
         {
             get { foreach (var n in nodes) if (n.typeId == OSMNodeIds.Output) return n; return null; }
@@ -127,6 +160,25 @@ namespace OSMWorkflow
         public string ShortGuid { get { return string.IsNullOrEmpty(graphGuid) ? "00000000" : graphGuid.Substring(0, 8); } }
 
         // ---------------------------------------------------------------- queries
+
+        /// <summary>
+        /// Human readable node name. The node title, plus " 2", " 3"... only when the graph contains
+        /// several nodes of the same type, so they can still be told apart without showing internal ids.
+        /// </summary>
+        public string DisplayName(OSMNodeData n)
+        {
+            if (n == null) return string.Empty;
+            var def = OSMNodeRegistry.Get(n.typeId);
+            string title = def != null ? def.Title : n.typeId;
+            int total = 0, index = 0;
+            for (int i = 0; i < nodes.Count; i++)
+            {
+                if (nodes[i].typeId != n.typeId) continue;
+                total++;
+                if (nodes[i] == n || nodes[i].id == n.id) index = total;
+            }
+            return total > 1 ? title + " " + index : title;
+        }
 
         public OSMNodeData FindNode(string id)
         {
@@ -291,6 +343,9 @@ namespace OSMWorkflow
         public const string HeightMap = "tex.height";
         public const string EmissionMap = "tex.emission";
         public const string OSMTexture = "tex.osm";
+        public const string MetalSmoothAO = "tex.msao";
+        public const string NormalHeightMap = "tex.normalheight";
+        public const string NormalHeightPacker = "pack.normalheight";
         public const string RoughToSmooth = "proc.r2s";
         public const string NormalConverter = "proc.normalconv";
         public const string Combiner = "pack.osm";

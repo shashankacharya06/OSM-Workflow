@@ -74,7 +74,7 @@ namespace OSMWorkflow
             graphViewChanged = OnChanged;
             nodeCreationRequest = ctx => OpenSearch(ctx.screenMousePosition);
             serializeGraphElements = SerializeElements;
-            canPasteSerializedData = data => !string.IsNullOrEmpty(data) && data.StartsWith("{\"nodes\"", StringComparison.Ordinal);
+            canPasteSerializedData = data => !string.IsNullOrEmpty(data) && data.StartsWith("{\"nodes\"", System.StringComparison.Ordinal);
             unserializeAndPaste = Paste;
         }
 
@@ -315,13 +315,19 @@ namespace OSMWorkflow
                 foreach (var d in defs)
                     tree.Add(new SearchTreeEntry(new GUIContent(d.Title)) { level = 2, userData = d.TypeId });
             }
+            tree.Add(new SearchTreeGroupEntry(new GUIContent("Presets"), 1));
+            foreach (var p in OSMPresets.All)
+                tree.Add(new SearchTreeEntry(new GUIContent(p.Title)) { level = 2, userData = "preset:" + p.Id });
             return tree;
         }
 
         public bool OnSelectEntry(SearchTreeEntry entry, SearchWindowContext context)
         {
             if (_view == null || _host == null) return false;
-            _host.AddNodeAt((string)entry.userData, _view.ScreenToGraph(context.screenMousePosition));
+            string key = (string)entry.userData;
+            var pos = _view.ScreenToGraph(context.screenMousePosition);
+            if (key.StartsWith("preset:", System.StringComparison.Ordinal)) _host.InsertPresetAt(key.Substring(7), pos);
+            else _host.AddNodeAt(key, pos);
             return true;
         }
     }

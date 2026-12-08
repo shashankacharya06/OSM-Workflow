@@ -22,7 +22,7 @@ namespace OSMWorkflow
             AssetDatabase.SaveAssets();
             ProjectWindowUtil.ShowCreatedAsset(g);
             Selection.activeObject = g;
-            OSMGraphWindow.Open(g);
+            // The graph editor is intentionally NOT opened here: rename the asset first, then double-click it to open the graph.
         }
 
         [MenuItem("Assets/Create/OSM Workflow/Shader Graph (Separate Maps template)", false, 1000)]

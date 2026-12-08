@@ -49,6 +49,17 @@ namespace OSMWorkflow
             list.Add(Run("Normal converter: flip X, flip Y, both, none", NormalFlips));
             list.Add(Run("Bake keeps texture orientation (no vertical flip)", Orientation));
             list.Add(Run("Bake to PNG: linear import, metadata, round trip", RoundTrip));
+            list.Add(Run("Metallic/Smoothness + AO: R=AO, G=Smoothness (not inverted), B=Metallic", MsaoDefault));
+            list.Add(Run("Metallic/Smoothness + AO: channel override changes only its output", MsaoOverride));
+            list.Add(Run("Metallic/Smoothness + AO: AO strength 0 disables occlusion", MsaoStrength));
+            list.Add(Run("Normal + Height node: RGB decode of normal and alpha height", NhDecodeRgb));
+            list.Add(Run("Normal + Height node: RG reconstructed Z decode", NhDecodeRg));
+            list.Add(Run("Normal + Height node: independent X/Y flips", NhFlips));
+            list.Add(Run("Normal + Height node: height range, intensity and invert", NhHeightControls));
+            list.Add(Run("Normal + Height pack: values encoded (RGB and RG)", NhPack));
+            list.Add(Run("Normal + Height Combiner node bakes encoded RGB/RG + alpha height", NhPackerNode));
+            list.Add(Run("Normal + Height shader: packed texture sampled once", NhSampleCount));
+            list.Add(Run("Normal + Height bake to PNG: import, alpha, metadata, not OSM", NhRoundTrip));
             return list;
         }
 
@@ -271,6 +282,304 @@ namespace OSMWorkflow
                 AssetDatabase.DeleteAsset(TempFolder);
                 Object.DestroyImmediate(g);
             }
+        }
+
+        // ------------------------------------------------------------------ Metallic/Smoothness + AO, Normal + Height
+
+        static Texture2D Solid(Color32 c)
+        {
+            var t = new Texture2D(2, 2, TextureFormat.RGBA32, false, true) { filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            t.SetPixels32(new[] { c, c, c, c });
+            t.Apply(false, false);
+            return t;
+        }
+
+        static Color32 Px(float r, float g, float b, float a)
+        {
+            return new Color32((byte)Mathf.RoundToInt(r * 255f), (byte)Mathf.RoundToInt(g * 255f), (byte)Mathf.RoundToInt(b * 255f), (byte)Mathf.RoundToInt(a * 255f));
+        }
+
+        static Color32 EvalOsmMsao(OSMGraphAsset g, OSMNodeData n, out string err)
+        {
+            var px = EvalPixels(g, n.id, "osm", false, 4, 4, out err);
+            return px == null ? default(Color32) : px[5];
+        }
+
+        static string MsaoCheck(string what, Color32 p, float ao, float smooth, float metal)
+        {
+            return Near(what + " AO(R)", p.r / 255f, ao, Tol) ?? Near(what + " Smoothness(G)", p.g / 255f, smooth, Tol) ?? Near(what + " Metallic(B)", p.b / 255f, metal, Tol);
+        }
+
+        static string MsaoDefault()
+        {
+            var g = NewGraph();
+            var ms = Solid(Px(0.8f, 0.1f, 0.2f, 0.3f)); var ao = Solid(Px(0.6f, 0.9f, 0.9f, 1f));
+            try
+            {
+                var n = g.AddNode(OSMNodeIds.MetalSmoothAO, Vector2.zero);
+                n.SetObject("msTexture", ms); n.SetObject("aoTexture", ao);
+                string err; var p = EvalOsmMsao(g, n, out err);
+                if (err != null) return err;
+                // Smoothness must be the alpha value (0.3) itself, never 1 - 0.3.
+                return MsaoCheck("default", p, 0.6f, 0.3f, 0.8f);
+            }
+            finally { Object.DestroyImmediate(ms); Object.DestroyImmediate(ao); Object.DestroyImmediate(g); }
+        }
+
+        static string MsaoOverride()
+        {
+            var g = NewGraph();
+            var ms = Solid(Px(0.8f, 0.1f, 0.2f, 0.3f)); var ao = Solid(Px(0.6f, 0.9f, 0.4f, 1f));
+            try
+            {
+                var n = g.AddNode(OSMNodeIds.MetalSmoothAO, Vector2.zero);
+                n.SetObject("msTexture", ms); n.SetObject("aoTexture", ao);
+                string err;
+                n.SetFloat("smoothCh", 1);
+                var p = EvalOsmMsao(g, n, out err); if (err != null) return err;
+                string e = MsaoCheck("smoothCh=G", p, 0.6f, 0.1f, 0.8f); if (e != null) return e;
+                n.SetFloat("smoothCh", 3); n.SetFloat("metalCh", 2);
+                p = EvalOsmMsao(g, n, out err); if (err != null) return err;
+                e = MsaoCheck("metalCh=B", p, 0.6f, 0.3f, 0.2f); if (e != null) return e;
+                n.SetFloat("metalCh", 0); n.SetFloat("aoCh", 2);
+                p = EvalOsmMsao(g, n, out err); if (err != null) return err;
+                return MsaoCheck("aoCh=B", p, 0.4f, 0.3f, 0.8f);
+            }
+            finally { Object.DestroyImmediate(ms); Object.DestroyImmediate(ao); Object.DestroyImmediate(g); }
+        }
+
+        static string MsaoStrength()
+        {
+            var g = NewGraph();
+            var ms = Solid(Px(0.8f, 0.1f, 0.2f, 0.5f)); var ao = Solid(Px(0.2f, 0.9f, 0.4f, 1f));
+            try
+            {
+                var n = g.AddNode(OSMNodeIds.MetalSmoothAO, Vector2.zero);
+                n.SetObject("msTexture", ms); n.SetObject("aoTexture", ao);
+                n.SetFloat("aoStrength", 0f); n.SetFloat("smoothStrength", 2f); n.SetFloat("metalStrength", 0.5f);
+                string err; var p = EvalOsmMsao(g, n, out err); if (err != null) return err;
+                return MsaoCheck("strengths", p, 1f, 1f, 0.4f);   // smoothness 0.5*2 = 1 (clamped), metal 0.8*0.5 = 0.4
+            }
+            finally { Object.DestroyImmediate(ms); Object.DestroyImmediate(ao); Object.DestroyImmediate(g); }
+        }
+
+        static readonly Vector3 TestNormal = new Vector3(0.30f, -0.40f, 0.8660254f);
+
+        static Texture2D PackedTexture(Vector3 n, float h, bool rg)
+        {
+            return Solid(Px(n.x * 0.5f + 0.5f, n.y * 0.5f + 0.5f, rg ? 0f : n.z * 0.5f + 0.5f, h));
+        }
+
+        static string NhDecode(bool rg)
+        {
+            var g = NewGraph();
+            var tex = PackedTexture(TestNormal, 0.7f, rg);
+            try
+            {
+                var n = g.AddNode(OSMNodeIds.NormalHeightMap, Vector2.zero);
+                n.SetObject("packed", tex); n.SetFloat("encoding", rg ? 2 : 1);
+                string err;
+                var px = EvalPixels(g, n.id, "normal", true, 4, 4, out err); if (px == null) return err;
+                var p = px[5];
+                string e = Near("X", p.r / 255f * 2f - 1f, TestNormal.x, 0.02f) ?? Near("Y", p.g / 255f * 2f - 1f, TestNormal.y, 0.02f) ?? Near("Z", p.b / 255f * 2f - 1f, TestNormal.z, 0.03f);
+                if (e != null) return e;
+                px = EvalPixels(g, n.id, "height", false, 4, 4, out err); if (px == null) return err;
+                return Near("Height", px[5].r / 255f, 0.7f, Tol);
+            }
+            finally { Object.DestroyImmediate(tex); Object.DestroyImmediate(g); }
+        }
+
+        static string NhDecodeRgb() { return NhDecode(false); }
+        static string NhDecodeRg() { return NhDecode(true); }
+
+        static string NhFlips()
+        {
+            bool[] fx = { false, true, false, true };
+            bool[] fy = { false, false, true, true };
+            for (int k = 0; k < 4; k++)
+            {
+                var g = NewGraph();
+                var tex = PackedTexture(TestNormal, 0.5f, false);
+                try
+                {
+                    var n = g.AddNode(OSMNodeIds.NormalHeightMap, Vector2.zero);
+                    n.SetObject("packed", tex); n.SetFloat("encoding", 1);
+                    n.SetBool("flipX", fx[k]); n.SetBool("flipY", fy[k]);
+                    string err; var px = EvalPixels(g, n.id, "normal", true, 4, 4, out err); if (px == null) return err;
+                    var p = px[5];
+                    float ex = fx[k] ? -TestNormal.x : TestNormal.x, ey = fy[k] ? -TestNormal.y : TestNormal.y;
+                    string e = Near("X", p.r / 255f * 2f - 1f, ex, 0.02f) ?? Near("Y", p.g / 255f * 2f - 1f, ey, 0.02f) ?? Near("Z", p.b / 255f * 2f - 1f, TestNormal.z, 0.03f);
+                    if (e != null) return "flipX=" + fx[k] + " flipY=" + fy[k] + " -> " + e;
+                }
+                finally { Object.DestroyImmediate(tex); Object.DestroyImmediate(g); }
+            }
+            return null;
+        }
+
+        static string NhHeightControls()
+        {
+            var g = NewGraph();
+            var tex = PackedTexture(TestNormal, 0.75f, false);
+            try
+            {
+                var n = g.AddNode(OSMNodeIds.NormalHeightMap, Vector2.zero);
+                n.SetObject("packed", tex); n.SetFloat("encoding", 1);
+                string err; float h;
+                h = EvalHeight(g, n, out err); if (err != null) return err;
+                string e = Near("identity", h, 0.75f, Tol); if (e != null) return e;
+                n.SetBool("hInvert", true);
+                h = EvalHeight(g, n, out err); if (err != null) return err;
+                e = Near("invert", h, 0.25f, Tol); if (e != null) return e;
+                n.SetBool("hInvert", false); n.SetFloat("hMin", 0.5f); n.SetFloat("hMax", 1f);   // 0.75 -> 0.5
+                h = EvalHeight(g, n, out err); if (err != null) return err;
+                e = Near("range 0.5-1", h, 0.5f, Tol); if (e != null) return e;
+                n.SetFloat("hMin", 0f); n.SetFloat("hMax", 1f); n.SetFloat("hIntensity", 2f);     // 0.75 -> 1.0 (clamped)
+                h = EvalHeight(g, n, out err); if (err != null) return err;
+                return Near("intensity 2", h, 1f, Tol);
+            }
+            finally { Object.DestroyImmediate(tex); Object.DestroyImmediate(g); }
+        }
+
+        static float EvalHeight(OSMGraphAsset g, OSMNodeData n, out string err)
+        {
+            var px = EvalPixels(g, n.id, "height", false, 4, 4, out err);
+            return px == null ? 0f : px[5].r / 255f;
+        }
+
+        static string NhPack()
+        {
+            foreach (var enc in new[] { OSMNormalEncoding.RGB, OSMNormalEncoding.RGReconstructZ })
+            {
+                var g = NewGraph();
+                try
+                {
+                    var cn = g.AddNode(OSMNodeIds.Constant, Vector2.zero);
+                    cn.SetFloat("type", 1); cn.SetVector("vector", new Vector4(TestNormal.x, TestNormal.y, TestNormal.z, 0));
+                    var ch = Const(g, 0.6f);
+                    var c = OSMGraphCompiler.CompileBakeNormalHeight(g, cn.id, "out", ch.id, "out", enc);
+                    if (!c.Success) return "compile failed: " + FirstError(c);
+                    string err; var tex = OSMTextureBaker.EvaluateToTexture(c, 4, 4, false, out err);
+                    if (tex == null) return err;
+                    var p = tex.GetPixels32()[5]; Object.DestroyImmediate(tex);
+                    string e = Near("X", p.r / 255f, TestNormal.x * 0.5f + 0.5f, Tol) ?? Near("Y", p.g / 255f, TestNormal.y * 0.5f + 0.5f, Tol)
+                        ?? Near("B", p.b / 255f, enc == OSMNormalEncoding.RGB ? TestNormal.z * 0.5f + 0.5f : 1f, Tol) ?? Near("Height(A)", p.a / 255f, 0.6f, Tol);
+                    if (e != null) return enc + ": " + e;
+                }
+                finally { Object.DestroyImmediate(g); }
+            }
+            return null;
+        }
+
+        static int CountOccurrences(string text, string needle)
+        {
+            int count = 0, i = 0;
+            while ((i = text.IndexOf(needle, i, System.StringComparison.Ordinal)) >= 0) { count++; i += needle.Length; }
+            return count;
+        }
+
+        static string NhSampleCount()
+        {
+            var g = NewGraph();
+            var tex = PackedTexture(TestNormal, 0.5f, false);
+            try
+            {
+                var n = g.AddNode(OSMNodeIds.NormalHeightMap, Vector2.zero);
+                n.SetObject("packed", tex);
+                n.SetBool("parallaxResample", false);     // default is now on (2 samples); test the single-sample mode first
+                g.Connect(n.id, "normal", g.OutputNode.id, "normal");
+                g.Connect(n.id, "height", g.OutputNode.id, "height");
+                string needle = "OSM_SAMPLE(_n" + n.ShortId + "_packed,";
+                var r = OSMGraphCompiler.CompileLit(g, new OSMCompileOptions { IncludeDebug = true, ShaderName = "Hidden/OSM Workflow/SelfTestNH" });
+                if (!r.Success) return "compile failed: " + FirstError(r);
+                int one = CountOccurrences(r.ShaderSource, needle);
+                if (one != 1) return "expected 1 sample of the packed texture, found " + one + ".";
+                var sh = ShaderUtil.CreateShaderAsset(r.ShaderSource, false);
+                try { if (sh == null || ShaderUtil.ShaderHasError(sh)) return OSMShaderMessages.Collect(sh); }
+                finally { if (sh != null) Object.DestroyImmediate(sh); }
+
+                n.SetBool("parallaxResample", true);
+                r = OSMGraphCompiler.CompileLit(g, new OSMCompileOptions { IncludeDebug = true, ShaderName = "Hidden/OSM Workflow/SelfTestNH2" });
+                if (!r.Success) return "compile failed (resample): " + FirstError(r);
+                int two = CountOccurrences(r.ShaderSource, needle);
+                if (two != 2) return "resample mode: expected 2 samples, found " + two + ".";
+                if (r.ShaderSource.IndexOf("uv += OSM_ParallaxOffset", System.StringComparison.Ordinal) > r.ShaderSource.LastIndexOf(needle, System.StringComparison.Ordinal))
+                    return "resampled normal is evaluated before the parallax UV shift.";
+                sh = ShaderUtil.CreateShaderAsset(r.ShaderSource, false);
+                try { if (sh == null || ShaderUtil.ShaderHasError(sh)) return OSMShaderMessages.Collect(sh); }
+                finally { if (sh != null) Object.DestroyImmediate(sh); }
+                return null;
+            }
+            finally { Object.DestroyImmediate(tex); Object.DestroyImmediate(g); }
+        }
+
+        static string NhRoundTrip()
+        {
+            var g = NewGraph();
+            try
+            {
+                var cn = g.AddNode(OSMNodeIds.Constant, Vector2.zero);
+                cn.SetFloat("type", 1); cn.SetVector("vector", new Vector4(TestNormal.x, TestNormal.y, TestNormal.z, 0));
+                var ch = Const(g, 0.35f);
+                var c = OSMGraphCompiler.CompileBakeNormalHeight(g, cn.id, "out", ch.id, "out", OSMNormalEncoding.RGB);
+                if (!c.Success) return "compile failed: " + FirstError(c);
+                var s = new OSMNormalHeightBakeSettings { folder = TempFolder, fileName = "SelfTest_NH", size = 8, mipmaps = true, compression = OSMCompressionChoice.Uncompressed };
+                var plan = OSMTextureBaker.Plan(c, s.policy, s.size);
+                var r = OSMNormalHeightBaker.Bake(g, c, s, plan);
+                if (r.Texture == null) return r.Message;
+                var imp = OSMTextureTools.GetImporter(r.Texture);
+                if (imp == null || imp.sRGBTexture) return "texture was not imported as linear data.";
+                if (imp.textureType != TextureImporterType.Default) return "texture type must be Default, not Normal Map.";
+                if (imp.alphaSource != TextureImporterAlphaSource.FromInput) return "alpha source must be Input Texture Alpha.";
+                if (imp.alphaIsTransparency) return "Alpha Is Transparency must be off.";
+                OSMNormalHeightMetadata meta;
+                if (!OSMNormalHeightTools.TryReadMetadata(r.Texture, out meta)) return "Normal + Height metadata missing after import.";
+                OSMTextureMetadata osm;
+                if (OSMTextureTools.TryReadMetadata(r.Texture, out osm)) return "a Normal + Height texture must never be recognised as OSM.";
+                if (r.Warning) return r.Message;
+
+                var rt = RenderTexture.GetTemporary(8, 8, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
+                OSMUtilityShaders.BlitChannel(r.Texture, rt, 5);
+                var prev = RenderTexture.active; RenderTexture.active = rt;
+                var rb = new Texture2D(8, 8, TextureFormat.RGBA32, false, true);
+                rb.ReadPixels(new Rect(0, 0, 8, 8), 0, 0, false);
+                RenderTexture.active = prev; RenderTexture.ReleaseTemporary(rt);
+                var p = rb.GetPixels32()[27]; Object.DestroyImmediate(rb);
+                return Near("X", p.r / 255f, TestNormal.x * 0.5f + 0.5f, Tol) ?? Near("Y", p.g / 255f, TestNormal.y * 0.5f + 0.5f, Tol)
+                    ?? Near("Z", p.b / 255f, TestNormal.z * 0.5f + 0.5f, Tol) ?? Near("Height(A)", p.a / 255f, 0.35f, Tol);
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(TempFolder);
+                Object.DestroyImmediate(g);
+            }
+        }
+
+        static string NhPackerNode()
+        {
+            foreach (var enc in new[] { 0, 1 })
+            {
+                var g = NewGraph();
+                try
+                {
+                    var cn = g.AddNode(OSMNodeIds.Constant, Vector2.zero);
+                    cn.SetFloat("type", 1); cn.SetVector("vector", new Vector4(TestNormal.x, TestNormal.y, TestNormal.z, 0));
+                    var ch = Const(g, 0.6f);
+                    var pk = g.AddNode(OSMNodeIds.NormalHeightPacker, Vector2.zero);
+                    pk.SetFloat("encoding", enc);
+                    g.Connect(cn.id, "out", pk.id, "normal");
+                    g.Connect(ch.id, "out", pk.id, "height");
+                    var c = OSMGraphCompiler.CompileBake(g, pk.id, "packed", false);
+                    if (!c.Success) return "compile failed: " + FirstError(c);
+                    string err; var tex = OSMTextureBaker.EvaluateToTexture(c, 4, 4, false, out err);
+                    if (tex == null) return err;
+                    var p = tex.GetPixels32()[5]; Object.DestroyImmediate(tex);
+                    string e = Near("X", p.r / 255f, TestNormal.x * 0.5f + 0.5f, Tol) ?? Near("Y", p.g / 255f, TestNormal.y * 0.5f + 0.5f, Tol)
+                        ?? Near("B", p.b / 255f, enc == 0 ? TestNormal.z * 0.5f + 0.5f : 1f, Tol) ?? Near("Height(A)", p.a / 255f, 0.6f, Tol);
+                    if (e != null) return "encoding " + enc + ": " + e;
+                }
+                finally { Object.DestroyImmediate(g); }
+            }
+            return null;
         }
     }
 }
